@@ -7,7 +7,7 @@ import { imagenValida, normalizarTablero } from './tablero';
 const key = 'vozpropia-tableros-v1';
 const icons = [['💬', 'Conversación'], ['💧', 'Agua'], ['🍽️', 'Comida'], ['🏠', 'Casa'], ['👤', 'Persona'], ['🙂', 'Bienestar'], ['❤️', 'Afecto'], ['🙋', 'Ayuda']];
 
-export default function TableroPersonal({ cloud, onSelect }) {
+export default function TableroPersonal({ cloud, onBoardChange }) {
   const ownerId = cloud?.owner_id;
   const [board, setBoard] = useState(() => ownerId ? [] : normalizarTablero(readStorage(key, [])));
   const [draft, setDraft] = useState(null);
@@ -26,7 +26,7 @@ export default function TableroPersonal({ cloud, onSelect }) {
   async function load() {
     if (!ownerId) return;
     setReady(false);
-    const { data, error } = await supabase.from('vp_boards').select('board').eq('owner_id', ownerId).maybeSingle();
+    const { data, error } = await supabase.from('vp_boards').select('board').eq('owner_id', ownerId).maybeSingle().catch(() => ({ error: true }));
     if (error) { setStatus('No se pudo cargar el tablero. Revisa la conexión y vuelve a intentar.'); return; }
     setBoard(normalizarTablero(data?.board)); setExists(Boolean(data)); setReady(true); setStatus('');
   }
@@ -37,9 +37,11 @@ export default function TableroPersonal({ cloud, onSelect }) {
       if (!active) return;
       if (error) setStatus('No se pudo cargar el tablero. Revisa la conexión y vuelve a intentar.');
       else { setBoard(normalizarTablero(data?.board)); setExists(Boolean(data)); setReady(true); }
-    });
+    }).catch(() => { if (active) setStatus('No se pudo cargar el tablero. Revisa la conexión y vuelve a intentar.'); });
     return () => { active = false; };
   }, [ownerId]);
+
+  useEffect(() => { onBoardChange(board, ready); }, [board, ready, onBoardChange]);
 
   function addCategory(event) {
     event.preventDefault(); const name = categoryName.trim();
@@ -71,19 +73,21 @@ export default function TableroPersonal({ cloud, onSelect }) {
     let ok;
     if (ownerId) {
       if (!exists && cloud.supportMode) { setStatus('La persona usuaria debe guardar primero su tablero antes de que pueda editarlo una cuenta de apoyo.'); setBusy(false); return; }
-      const result = exists ? await supabase.from('vp_boards').update({ board: draft }).eq('owner_id', ownerId).select('owner_id').maybeSingle() : await supabase.from('vp_boards').insert({ owner_id: ownerId, board: draft }).select('owner_id').maybeSingle();
-      ok = !result.error && Boolean(result.data);
+      try {
+        const result = exists ? await supabase.from('vp_boards').update({ board: draft }).eq('owner_id', ownerId).select('owner_id').maybeSingle() : await supabase.from('vp_boards').insert({ owner_id: ownerId, board: draft }).select('owner_id').maybeSingle();
+        ok = !result.error && Boolean(result.data);
+      } catch { ok = false; }
     } else ok = writeStorage(key, draft);
     if (ok) { setBoard(draft); setExists(true); setDraft(null); setPreview(false); setSelected(0); setStatus('Tablero guardado.'); }
     else setStatus('No se pudo guardar. Los cambios permanecen para volver a intentarlo.');
     setBusy(false);
   }
 
-  return <details className="board-details"><summary>Mis categorías y botones</summary>
+  return <details className="board-details"><summary>Administrar categorías del tablero</summary>
     {!ready ? <><p role="status">{status || 'Cargando tablero…'}</p><button type="button" className="button secondary" onClick={load}>Reintentar</button></> : <>
-      <p>Organiza palabras y frases con símbolos. Selecciona un botón para añadirlo al mensaje.</p>
+      <p>Crea categorías y botones con texto e imágenes. Al guardar, aparecerán en el tablero principal.</p>
       {board.length === 0 && <p>Aún no tienes categorías personales.</p>}
-      {board.map((group, i) => <section key={`${group.name}-${i}`}><h3>{group.name}</h3><div className="category-list">{group.items.map((item, j) => <button type="button" className="category-button custom-pictogram" data-barrido="true" key={`${item.text}-${j}`} onClick={() => onSelect(item.text)}>{item.image ? <img src={item.image} alt="" /> : <span aria-hidden="true">{item.icon} </span>}{item.text}</button>)}</div></section>)}
+
       {draft === null ? <button type="button" className="button secondary" onClick={() => { setDraft(structuredClone(board)); setSelected(0); setStatus(''); }}>Editar tablero</button> : <div className="board-editor">
         <h3>Editar tablero</h3><p>Los cambios se aplican solo al guardarlos. Puedes cancelarlos para conservar el tablero anterior.</p>
         <form onSubmit={addCategory} className="custom-form"><label htmlFor="new-category">Nueva categoría</label><input id="new-category" maxLength="40" value={categoryName} onChange={e => setCategoryName(e.target.value)} /><button className="button secondary" type="submit">Añadir categoría</button></form>
