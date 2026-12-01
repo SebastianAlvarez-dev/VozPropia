@@ -80,7 +80,7 @@ function Paginas() {
   useEffect(() => {
     if (!userId) return;
     let active = true;
-    supabase.from('vp_profiles').select('nombre,apellido').eq('user_id', userId).maybeSingle()
+    supabase.from('vp_profiles').select('nombre,apellido,rol').eq('user_id', userId).maybeSingle()
       .then(({ data, error }) => {
         if (active) setProfileNotice({ userId, incomplete: perfilIncompleto(data, error) });
       }).catch(() => { if (active) setProfileNotice({ userId, incomplete: false }); });

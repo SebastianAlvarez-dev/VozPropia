@@ -73,8 +73,8 @@ export default function Historial({ cloud, message, practice, onUse }) {
 
   return <details className="board-details"><summary>Historial de frases</summary>
     <p>{cloud?.supportMode ? 'Acceso de solo lectura, si la persona titular lo autoriza.' : cloud ? 'Puedes autorizar por separado la lectura a una cuenta de apoyo desde Mi cuenta.' : 'Las frases guardadas aquí son visibles para quien use este navegador.'} Las pruebas no se guardan.</p>
-    {!cloud?.supportMode && <button type="button" className="button secondary" disabled={busy || practice || !message.trim()} onClick={save}>Guardar mensaje en el historial</button>}
-    {cloud && <button type="button" className="button secondary" disabled={busy} onClick={load}>Actualizar historial</button>}
+    <div className="history-actions">{!cloud?.supportMode && <button type="button" className="button secondary" disabled={busy || practice || !message.trim()} onClick={save}>Guardar mensaje en el historial</button>}
+    {cloud && <button type="button" className="button secondary" disabled={busy} onClick={load}>Actualizar historial</button>}</div>
     <p role="status">{status}</p>
     {allowed && (items.length === 0 ? <p>No hay frases guardadas.</p> : <ul className="history-list">{items.map(item => <li key={item.id}><span>{item.message}</span>{!cloud?.supportMode && <><button type="button" onClick={() => onUse(item.message)}>Usar frase</button><button type="button" disabled={busy} onClick={() => remove(item)}>Eliminar</button></>}</li>)}</ul>)}
   </details>;
