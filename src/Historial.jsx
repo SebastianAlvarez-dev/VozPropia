@@ -14,21 +14,24 @@ export default function Historial({ cloud, message, practice, onUse }) {
   async function load() {
     if (!ownerId) return;
     setBusy(true);
-    if (cloud.supportMode) {
-      const { data: permission, error: permissionError } = await supabase.from('vp_history_access').select('owner_id').eq('owner_id', ownerId).maybeSingle();
-      if (permissionError || !permission) { setItems([]); setAllowed(false); setStatus(permissionError ? 'No se pudo comprobar el permiso de historial.' : 'La persona titular no ha autorizado la lectura del historial.'); setBusy(false); return; }
-      setAllowed(true);
-    }
-    const { data, error } = await supabase.from('vp_history').select('id,message,created_at').eq('owner_id', ownerId).order('created_at', { ascending: false }).limit(100);
-    setStatus(error ? 'No se pudo cargar el historial. Inténtalo de nuevo.' : '');
-    if (!error) setItems(data); else setItems([]);
-    setBusy(false);
+    try {
+      if (cloud.supportMode) {
+        const { data: permission, error: permissionError } = await supabase.from('vp_history_access').select('owner_id').eq('owner_id', ownerId).maybeSingle();
+        if (permissionError || !permission) { setItems([]); setAllowed(false); setStatus(permissionError ? 'No se pudo comprobar el permiso de historial. Revisa la conexión.' : 'La persona titular debe autorizar por separado la lectura del historial desde Mi cuenta.'); return; }
+        setAllowed(true);
+      }
+      const { data, error } = await supabase.from('vp_history').select('id,message,created_at').eq('owner_id', ownerId).order('created_at', { ascending: false }).limit(100);
+      if (error) { setItems([]); setStatus('No se pudo cargar el historial. Inténtalo de nuevo.'); }
+      else { setItems(data); setStatus('Historial actualizado.'); }
+    } catch { setItems([]); setAllowed(false); setStatus('No se pudo conectar para actualizar el historial. Inténtalo de nuevo.'); }
+    finally { setBusy(false); }
   }
 
   useEffect(() => {
     if (!ownerId) return;
     let active = true;
     async function refresh() {
+      try {
       if (cloud.supportMode) {
         const { data, error } = await supabase.from('vp_history_access').select('owner_id').eq('owner_id', ownerId).maybeSingle();
         if (!active) return;
@@ -38,6 +41,7 @@ export default function Historial({ cloud, message, practice, onUse }) {
       const { data, error } = await supabase.from('vp_history').select('id,message,created_at').eq('owner_id', ownerId).order('created_at', { ascending: false }).limit(100);
       if (!active) return;
       if (error) { setItems([]); setStatus('No se pudo cargar el historial.'); } else { setItems(data); setStatus(''); }
+      } catch { if (active) { setItems([]); setAllowed(false); setStatus('No se pudo conectar para cargar el historial. Inténtalo de nuevo.'); } }
     }
     refresh();
     const timer = cloud.supportMode ? setInterval(refresh, 15000) : null;
@@ -62,6 +66,7 @@ export default function Historial({ cloud, message, practice, onUse }) {
   }
 
   async function remove(item) {
+    if (practice) return;
     if (!window.confirm(`¿Eliminar del historial «${item.message}»?`)) return;
     setBusy(true);
     if (cloud) {
@@ -72,10 +77,10 @@ export default function Historial({ cloud, message, practice, onUse }) {
   }
 
   return <details className="board-details"><summary>Historial de frases</summary>
-    <p>{cloud?.supportMode ? 'Acceso de solo lectura, si la persona titular lo autoriza.' : cloud ? 'Puedes autorizar por separado la lectura a una cuenta de apoyo desde Mi cuenta.' : 'Las frases guardadas aquí son visibles para quien use este navegador.'} Las pruebas no se guardan.</p>
+    <p>{cloud?.supportMode ? (allowed ? 'Puedes consultar este historial. Solo su titular puede añadir o eliminar frases.' : 'La persona titular debe autorizarte para consultar su historial.') : cloud ? 'Puedes autorizar por separado la lectura a una cuenta de apoyo desde Mi cuenta.' : 'Las frases guardadas aquí son visibles para quien use este navegador.'} Las pruebas no se guardan.</p>
     <div className="history-actions">{!cloud?.supportMode && <button type="button" className="button secondary" disabled={busy || practice || !message.trim()} onClick={save}>Guardar mensaje en el historial</button>}
     {cloud && <button type="button" className="button secondary" disabled={busy} onClick={load}>Actualizar historial</button>}</div>
     <p role="status">{status}</p>
-    {allowed && (items.length === 0 ? <p>No hay frases guardadas.</p> : <ul className="history-list">{items.map(item => <li key={item.id}><span>{item.message}</span>{!cloud?.supportMode && <><button type="button" onClick={() => onUse(item.message)}>Usar frase</button><button type="button" disabled={busy} onClick={() => remove(item)}>Eliminar</button></>}</li>)}</ul>)}
+    {allowed && (items.length === 0 ? <p>No hay frases guardadas.</p> : <ul className="history-list">{items.map(item => <li key={item.id}><span>{item.message}</span>{!cloud?.supportMode && <><button type="button" onClick={() => onUse(item.message)}>Usar frase</button><button type="button" disabled={busy || practice} onClick={() => remove(item)}>Eliminar</button></>}</li>)}</ul>)}
   </details>;
 }

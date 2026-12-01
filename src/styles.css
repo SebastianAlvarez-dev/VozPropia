@@ -176,3 +176,5 @@ html.high-contrast .access-trigger{background:#ffe066;color:#000;border-color:#f
 .history-actions{display:flex;flex-wrap:wrap;gap:.75rem;margin-block:1rem}.support-entry code{overflow-wrap:anywhere;word-break:break-word}
 
 .profile-feedback{margin-top:1rem;padding:.75rem;border-left:4px solid var(--ink);background:#eaf2fc;border-radius:.25rem}
+
+.legacy-import{margin-block:1rem}.category-order{margin-block:1rem}.category-order ol{display:grid;gap:.65rem;padding-left:1.5rem}.category-order li{padding:.4rem}.category-order li .message-actions{margin-top:.4rem}

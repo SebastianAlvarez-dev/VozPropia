@@ -6,7 +6,7 @@ import { supabase } from './nube';
 const key = 'vozpropia-preferencias-comunicacion-v1';
 import { categoriasBase as categories, normalizarPreferencias as normalize } from './preferencias.js';
 
-export default function PreferenciasComunicacion({ cloud, setCategory, setShowSuggestions, setCommunication, board }) {
+export default function PreferenciasComunicacion({ cloud, setCategory, setShowSuggestions, setCommunication, board, practice }) {
   const ownerId = cloud?.owner_id;
   const [saved, setSaved] = useState(() => ownerId ? null : normalize(readStorage(key, {})));
   const [draft, setDraft] = useState(() => ownerId ? null : normalize(readStorage(key, {})));
@@ -35,14 +35,15 @@ export default function PreferenciasComunicacion({ cloud, setCategory, setShowSu
     if (!window.confirm(cloud?.supportMode ? 'Pide a la persona usuaria que revise las preferencias. ¿Desea guardarlas?' : '¿Guardar estas preferencias de comunicación?')) return;
     setBusy(true);
     let ok;
-    if (ownerId) {
+    if (practice) ok = true;
+    else if (ownerId) {
       if (!exists && cloud.supportMode) { setError('La persona usuaria debe guardar primero sus preferencias antes de que una cuenta de apoyo las modifique.'); setBusy(false); return; }
       try {
         const result = exists ? await supabase.from('vp_communication').update({ preferences: draft }).eq('owner_id', ownerId).select('owner_id').maybeSingle() : await supabase.from('vp_communication').insert({ owner_id: ownerId, preferences: draft }).select('owner_id').maybeSingle();
         ok = !result.error && Boolean(result.data);
       } catch { ok = false; }
     } else ok = writeStorage(key, draft);
-    if (ok) { setSaved(draft); setExists(true); setError('Preferencias guardadas y aplicadas.'); }
+    if (ok) { setSaved(draft); setExists(true); setError(practice ? 'Preferencias temporales aplicadas a la práctica.' : 'Preferencias guardadas y aplicadas.'); }
     else setError('No se pudieron guardar. El formulario conserva los cambios para reintentar.');
     setBusy(false);
   }

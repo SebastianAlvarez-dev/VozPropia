@@ -16,7 +16,42 @@ export function categoriaActiva(category, groups, ready) {
 }
 
 export function tarjetasCategoria(category, groups, categories, phrases) {
-  if (category === 'Mis frases') return [...phrases.map(text => ({ icon: '💬', text })), ...groups.filter(group => esMisFrases(group.name)).flatMap(group => group.items.map(item => ({ ...item, personal: true })))];
+  if (category === 'Mis frases') {
+    const items = groups.filter(group => esMisFrases(group.name)).flatMap(group => group.items.map(item => ({ ...item, personal: true })));
+    return [...phrases.filter(text => !items.some(item => item.text === text)).map(text => ({ icon: '💬', text })), ...items];
+  }
   if (category.startsWith('personal:')) return groups.find(group => `personal:${group.name}` === category)?.items || [];
   return (categories[category] || []).map(([icon, text]) => ({ icon, text }));
 }
+
+export function importarFrasesTablero(groups, phrases) {
+  const next = structuredClone(groups);
+  let group = next.find(item => esMisFrases(item.name));
+  if (!group) { group = { name: 'Mis frases', items: [] }; next.push(group); }
+  for (const text of phrases) {
+    if (typeof text === 'string' && text.trim() && !next.some(g => esMisFrases(g.name) && g.items.some(item => item.text === text))) group.items.push({ text, icon: '💬' });
+  }
+  return next;
+}
+
+export function frasesPendientes(groups, phrases) {
+  const existing = new Set(groups.filter(group => esMisFrases(group.name)).flatMap(group => group.items.map(item => item.text)));
+  return [...new Set(phrases.filter(text => typeof text === 'string' && text.trim() && !existing.has(text)))];
+}
+
+export function destinoCategoria(groups, index, direction) {
+  if (!groups[index] || esMisFrases(groups[index].name) || ![-1, 1].includes(direction)) return -1;
+  let target = index + direction;
+  while (target >= 0 && target < groups.length && esMisFrases(groups[target].name)) target += direction;
+  return target >= 0 && target < groups.length ? target : -1;
+}
+
+export function moverCategoria(groups, index, direction) {
+  const target = destinoCategoria(groups, index, direction);
+  if (target === -1) return groups;
+  const next = [...groups];
+  [next[index], next[target]] = [next[target], next[index]];
+  return next;
+}
+
+export const puedeOrdenarCategorias = groups => groups.filter(group => !esMisFrases(group.name)).length >= 2;

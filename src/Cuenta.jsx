@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from './nube';
 import { filtrarNombre, nombreValido } from './validacion';
-import { readStorage, usersKey, settingsKey } from './almacenamiento';
 import { proximoCambioRol } from './perfiles';
 import { mensajeAuth } from './authMensajes';
 
@@ -13,7 +12,7 @@ function LogoGitHub() {
   return <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 .7a11.3 11.3 0 0 0-3.57 22.02c.56.1.77-.24.77-.54v-2.1c-3.14.68-3.8-1.33-3.8-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.03-.7.08-.69.08-.69 1.13.08 1.72 1.16 1.72 1.16 1.01 1.72 2.64 1.22 3.28.93.1-.72.4-1.22.72-1.5-2.51-.29-5.15-1.26-5.15-5.58 0-1.23.44-2.23 1.16-3.02-.12-.29-.5-1.44.11-3 0 0 .95-.3 3.11 1.15A10.8 10.8 0 0 1 12 6.17c.96 0 1.92.13 2.82.38 2.15-1.46 3.1-1.16 3.1-1.16.62 1.57.24 2.72.12 3.01.72.79 1.16 1.79 1.16 3.02 0 4.33-2.65 5.28-5.17 5.56.41.35.77 1.04.77 2.1v3.1c0 .3.2.65.78.54A11.3 11.3 0 0 0 12 .7Z"/></svg>;
 }
 
-export default function Cuenta({ session, recovery, onRecoveryDone, onChange, target, setTarget, preferences }) {
+export default function Cuenta({ session, recovery, onRecoveryDone, onChange, target, setTarget }) {
   const [mode, setMode] = useState('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -25,12 +24,11 @@ export default function Cuenta({ session, recovery, onRecoveryDone, onChange, ta
   const [supporter, setSupporter] = useState('');
   const [copyStatus, setCopyStatus] = useState('');
   const [links, setLinks] = useState([]);
+  const [supportNames, setSupportNames] = useState({});
   const [historyAccess, setHistoryAccess] = useState(null);
-  const [legacyIndex, setLegacyIndex] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [profileReady, setProfileReady] = useState(false);
-  const legacyUsers = readStorage(usersKey, []);
   const userId = session?.user?.id;
   const nextRoleChange = proximoCambioRol(savedProfile?.rol_cambiado_en);
   const roleLocked = Boolean(nextRoleChange && nextRoleChange.getTime() > currentTime);
@@ -83,8 +81,28 @@ export default function Cuenta({ session, recovery, onRecoveryDone, onChange, ta
     let active = true;
     supabase.from('vp_profiles').select('*').eq('user_id', userId).maybeSingle().then(({ data, error }) => { if (!active) return; if (error) setStatus('No se pudo cargar el perfil. Usa «Cargar datos guardados» para reintentar.'); else { if (data) { setProfile(data); setSavedProfile(data); setEditingProfile(!data.nombre?.trim() || !data.apellido?.trim() || !data.rol?.trim()); } else setEditingProfile(true); setProfileReady(true); } });
     supabase.from('vp_support').select('owner_id,supporter_id,created_at').then(({ data, error }) => { if (active && !error) setLinks(data); });
+    supabase.rpc('vp_nombres_apoyo').then(({ data, error }) => { if (active) setSupportNames(error ? {} : Object.fromEntries(data.map(person => [person.user_id, `${person.nombre} ${person.apellido}`.trim()]))); }).catch(() => { if (active) setSupportNames({}); });
     supabase.from('vp_history_access').select('owner_id,supporter_id').then(({ data, error }) => { if (active && !error) setHistoryAccess(data); });
     return () => { active = false; };
+  }, [userId]);
+
+  useEffect(() => {
+    if (!userId) return;
+    let active = true;
+    async function refreshSharedProfiles() {
+      try {
+        const [relations, names] = await Promise.all([
+          supabase.from('vp_support').select('owner_id,supporter_id,created_at'),
+          supabase.rpc('vp_nombres_apoyo')
+        ]);
+        if (!active) return;
+        if (!relations.error) setLinks(relations.data);
+        setSupportNames(names.error ? {} : Object.fromEntries(names.data.map(person => [person.user_id, `${person.nombre} ${person.apellido}`.trim()])));
+      } catch { if (active) setSupportNames({}); }
+    }
+    const timer = setInterval(refreshSharedProfiles, 15000);
+    window.addEventListener('focus', refreshSharedProfiles);
+    return () => { active = false; clearInterval(timer); window.removeEventListener('focus', refreshSharedProfiles); };
   }, [userId]);
 
   async function loadProfile() {
@@ -110,6 +128,8 @@ export default function Cuenta({ session, recovery, onRecoveryDone, onChange, ta
     if (error) setStatus('No se pudo cerrar la sesión. Comprueba tu conexión e inténtalo de nuevo.');
   }
   async function refreshLinks() {
+    const names = await supabase.rpc('vp_nombres_apoyo');
+    setSupportNames(names.error ? {} : Object.fromEntries(names.data.map(person => [person.user_id, `${person.nombre} ${person.apellido}`.trim()])));
     const { data, error } = await supabase.from('vp_support').select('owner_id,supporter_id,created_at');
     if (error) setStatus('No se pudieron cargar las autorizaciones.'); else setLinks(data);
     const result = await supabase.from('vp_history_access').select('owner_id,supporter_id');
@@ -137,20 +157,6 @@ export default function Cuenta({ session, recovery, onRecoveryDone, onChange, ta
     if (!window.confirm('¿Revocar el acceso de esta cuenta de apoyo?')) return;
     const { error } = await supabase.from('vp_support').delete().eq('owner_id', session.user.id).eq('supporter_id', id);
     if (error) setStatus('No se pudo revocar el acceso.'); else { setStatus('Acceso revocado.'); await refreshLinks(); }
-  }
-  async function importLocal() {
-    if (!window.confirm('¿Copiar los ajustes y frases de este navegador a tu cuenta? Los datos en la cuenta se reemplazarán; los locales se conservarán.')) return;
-    setBusy(true);
-    const accessibility = readStorage(settingsKey, {}), voice = readStorage('vozpropia-voz-v1', {}), vocabulary = readStorage('vozpropia-vocabulario-v1', []);
-    const { data, error } = await supabase.from('vp_preferences').update({ accessibility, voice, vocabulary }).eq('owner_id', session.user.id).select('owner_id').maybeSingle();
-    if (error || !data) setStatus('No se pudieron importar los ajustes y frases. Los datos locales siguen intactos.');
-    else if (legacyIndex !== '' && Array.isArray(legacyUsers) && legacyUsers[Number(legacyIndex)]) {
-      const { nombre, apellido, rol, discapacidad, acceso, apoyo } = legacyUsers[Number(legacyIndex)];
-      const ok = await writeProfile({ nombre, apellido: apellido || '', rol, discapacidad: discapacidad || 'No especificada', acceso: acceso || 'Por definir', apoyo: apoyo || '' });
-      setStatus(!ok ? 'Ajustes y frases importados; no se pudo importar el perfil.' : 'Datos importados. Los originales permanecen en el navegador.');
-    } else setStatus('Ajustes y frases importados. Los originales permanecen en el navegador.');
-    if (!error && data) { await loadProfile(); onChange(); }
-    setBusy(false);
   }
 
   if (!supabase) return <section className="wrap page-content"><h1>Cuenta</h1><p>Falta configurar la conexión con Supabase.</p></section>;
@@ -181,7 +187,7 @@ export default function Cuenta({ session, recovery, onRecoveryDone, onChange, ta
       {profileReady && !editingProfile && <button className="button secondary" type="button" onClick={() => { setCurrentTime(Date.now()); setEditingProfile(true); setProfileStatus(''); }}>Editar perfil</button>}
       <p className={profileStatus ? "profile-feedback" : ""} role="status" aria-live="polite">{profileStatus}</p>
     </section>
-    <section className="form-card"><h2>Apoyo autorizado</h2><p>Ambas cuentas deben guardar nombre, apellido y tipo de perfil. La cuenta de apoyo debe declarar ser familiar, cuidadora o profesional; esto no verifica su identidad ni sus credenciales.</p><ol><li>La persona de apoyo comparte su código contigo.</li><li>Confirma que conoces a la persona y autoriza su cuenta para ayudarte con ajustes y tablero.</li><li>Si deseas compartir el historial, autoriza su lectura por separado. Podrás revocar cualquiera de los permisos.</li></ol><details className="account-code"><summary>Mostrar mi código de apoyo</summary><p>Compártelo con la persona que te autorizará como apoyo.</p><code>{session.user.id}</code><button className="button secondary" type="button" onClick={copyId}>Copiar código</button><p role="status">{copyStatus}</p></details><form onSubmit={grant} className="voice-form"><label htmlFor="support-id">Identificador de la cuenta de apoyo</label><input id="support-id" required value={supporter} onChange={e => setSupporter(e.target.value)} /><button className="button primary" disabled={busy}>Autorizar apoyo</button></form><p>La autorización permite modificar ajustes y vocabulario; no concede acceso al historial.</p><button className="button secondary" type="button" onClick={refreshLinks}>Consultar autorizaciones</button>{links.filter(x => x.owner_id === session.user.id).map(x => <div className="support-entry" key={x.supporter_id}><p>Cuenta de apoyo: <code>{x.supporter_id}</code></p><p>Historial: {historyAccess === null ? 'no se pudo comprobar' : historyAccess.some(a => a.owner_id === userId && a.supporter_id === x.supporter_id) ? 'lectura autorizada' : 'sin lectura autorizada'}</p><div className="support-actions"><button className="button secondary" type="button" disabled={busy || historyAccess === null} onClick={() => toggleHistory(x.supporter_id, historyAccess?.some(a => a.owner_id === userId && a.supporter_id === x.supporter_id))}>{historyAccess?.some(a => a.owner_id === userId && a.supporter_id === x.supporter_id) ? "Revocar lectura del historial" : "Autorizar lectura del historial"}</button> <button className="button secondary" type="button" disabled={busy} onClick={() => revoke(x.supporter_id)}>Revocar apoyo</button></div></div>)}<label className="account-label" htmlFor="target-user">Preferencias que estás configurando</label><select id="target-user" value={target} onChange={e => { if (e.target.value !== target && window.confirm('Cambiar de perfil descartará el mensaje en construcción. ¿Continuar?')) setTarget(e.target.value); }}><option value={session.user.id}>Mi cuenta</option>{links.filter(x => x.supporter_id === session.user.id).map(x => <option key={x.owner_id} value={x.owner_id}>Perfil autorizado: {x.owner_id}</option>)}</select><p className="field-hint">Pulsa «Consultar autorizaciones» para actualizar los perfiles compartidos.</p></section>
-    <section className="form-card"><h2>Importar datos de este navegador</h2><p>Esta acción copia los ajustes y frases locales a tu cuenta y reemplaza los que ya existan en ella. No elimina los datos locales.</p><label className="account-label" htmlFor="legacy">Perfil local opcional</label><select id="legacy" value={legacyIndex} onChange={e => setLegacyIndex(e.target.value)}><option value="">No importar perfil</option>{Array.isArray(legacyUsers) && legacyUsers.map((u,i) => <option value={i} key={i}>{u.nombre} {u.apellido}</option>)}</select><button className="button secondary import-button" type="button" disabled={busy || !preferences} onClick={importLocal}>Importar datos locales</button></section></div>
+    <section className="form-card"><h2>Apoyo autorizado</h2><p>Ambas cuentas deben guardar nombre, apellido y tipo de perfil. La cuenta de apoyo debe declarar ser familiar, cuidadora o profesional; esto no verifica su identidad ni sus credenciales.</p><ol><li>La persona de apoyo comparte su código contigo.</li><li>Confirma que conoces a la persona y autoriza su cuenta para ayudarte con ajustes y tablero.</li><li>Si deseas compartir el historial, autoriza su lectura por separado. Podrás revocar cualquiera de los permisos.</li></ol><details className="account-code"><summary>Mostrar mi código de apoyo</summary><p>Compártelo con la persona que te autorizará como apoyo.</p><code>{session.user.id}</code><button className="button secondary" type="button" onClick={copyId}>Copiar código</button><p role="status">{copyStatus}</p></details><form onSubmit={grant} className="voice-form"><label htmlFor="support-id">Identificador de la cuenta de apoyo</label><input id="support-id" required value={supporter} onChange={e => setSupporter(e.target.value)} /><button className="button primary" disabled={busy}>Autorizar apoyo</button></form><p>La autorización permite modificar ajustes y vocabulario; no concede acceso al historial.</p><button className="button secondary" type="button" onClick={refreshLinks}>Consultar autorizaciones</button>{links.filter(x => x.owner_id === session.user.id).map(x => <div className="support-entry" key={x.supporter_id}><p>Cuenta de apoyo: {supportNames[x.supporter_id] || 'Nombre no disponible'}</p><p>Historial: {historyAccess === null ? 'no se pudo comprobar' : historyAccess.some(a => a.owner_id === userId && a.supporter_id === x.supporter_id) ? 'lectura autorizada' : 'sin lectura autorizada'}</p><div className="support-actions"><button className="button secondary" type="button" disabled={busy || historyAccess === null} onClick={() => toggleHistory(x.supporter_id, historyAccess?.some(a => a.owner_id === userId && a.supporter_id === x.supporter_id))}>{historyAccess?.some(a => a.owner_id === userId && a.supporter_id === x.supporter_id) ? "Revocar lectura del historial" : "Autorizar lectura del historial"}</button> <button className="button secondary" type="button" disabled={busy} onClick={() => revoke(x.supporter_id)}>Revocar apoyo</button></div></div>)}<label className="account-label" htmlFor="target-user">Preferencias que estás configurando</label><select id="target-user" value={target} onChange={e => { if (e.target.value !== target && window.confirm('Cambiar de perfil descartará el mensaje en construcción. ¿Continuar?')) setTarget(e.target.value); }}><option value={session.user.id}>Mi cuenta</option>{links.filter(x => x.supporter_id === session.user.id).map(x => <option key={x.owner_id} value={x.owner_id}>{supportNames[x.owner_id] || 'Perfil autorizado (nombre no disponible)'}</option>)}</select><p className="field-hint">Pulsa «Consultar autorizaciones» para actualizar los perfiles compartidos.</p></section>
+    </div>
   </section>;
 }

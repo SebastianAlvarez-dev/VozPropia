@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readStorage, writeStorage } from './almacenamiento.js';
-import { agregarFrase, moverElemento, cambiarPalabra, sugerenciasPara } from './mensaje.js';
+import { agregarFrase, cambiarPalabra, sugerenciasPara } from './mensaje.js';
 import Barrido from './Barrido.jsx';
 import Dictado from './Dictado';
 import Historial from './Historial';
@@ -21,22 +21,22 @@ const categories = {
 const customKey = 'vozpropia-vocabulario-v1';
 const voiceKey = 'vozpropia-voz-v1';
 
-export default function Comunicador({ visible, cloud }) {
+export default function Comunicador({ visible, cloud, practice, setPractice }) {
   const [message, setMessage] = useState(() => {
     if (cloud) return '';
     try { return sessionStorage.getItem('vozpropia-borrador-v1') || ''; } catch { return ''; }
   });
-  const [practice, setPractice] = useState(false);
   const originalMessage = useRef('');
-  const [editingPhrase, setEditingPhrase] = useState(null);
+  const originalVoice = useRef(null);
+  const [practiceBoard, setPracticeBoard] = useState([]);
+  const aiAbort = useRef(null);
   const [category, setCategory] = useState('Palabras');
   const [boardState, setBoardState] = useState({ groups: [], ready: false });
   const [communication, setCommunication] = useState('Pictogramas y texto');
-  const [custom, setCustom] = useState(() => {
+  const [custom] = useState(() => {
     const data = cloud ? cloud.vocabulary : readStorage(customKey, []);
     return Array.isArray(data) ? data.filter(item => typeof item === 'string') : [];
   });
-  const [newPhrase, setNewPhrase] = useState('');
   const [status, setStatus] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(true);
   const [aiSuggestions, setAiSuggestions] = useState([]);
@@ -44,14 +44,15 @@ export default function Comunicador({ visible, cloud }) {
   const [aiBusy, setAiBusy] = useState(false);
   async function askAi() {
     if (!message.trim() || !window.confirm('Se enviará el texto actual a Groq para generar sugerencias. Según el plan, puede tener costo. ¿Continuar?')) return;
+    const controller = new AbortController(); aiAbort.current = controller;
     setAiBusy(true); setAiStatus('Solicitando sugerencias...'); setAiSuggestions([]);
     try {
-      const response = await fetch('/api/sugerencias', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: message }) });
+      const response = await fetch('/api/sugerencias', { signal: controller.signal, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: message }) });
       const result = await response.json().catch(() => ({ error: 'No se pudo conectar con el servidor de IA.' }));
       if (!response.ok || !Array.isArray(result.suggestions)) throw new Error(result.error || 'No se pudieron obtener sugerencias.');
       setAiSuggestions(result.suggestions); setAiStatus('Sugerencias listas para revisar y editar.');
-    } catch (error) { setAiStatus(`${error.message === 'Failed to fetch' ? 'No se pudo conectar con el servidor de IA.' : error.message} Las demás sugerencias siguen disponibles.`); }
-    setAiBusy(false);
+    } catch (error) { if (error.name !== 'AbortError') setAiStatus(`${error.message === 'Failed to fetch' ? 'No se pudo conectar con el servidor de IA.' : error.message} Las demás sugerencias siguen disponibles.`); }
+    if (aiAbort.current === controller) { aiAbort.current = null; setAiBusy(false); }
   }
   const [voices, setVoices] = useState([]);
   const [voice, setVoice] = useState(() => {
@@ -98,40 +99,16 @@ export default function Comunicador({ visible, cloud }) {
     setStatus('Reproduciendo mensaje.');
   }
 
-  async function addPhrase(event) {
-    event.preventDefault();
-    const text = newPhrase.trim();
-    if (!text) { setStatus('Escribe una frase para agregarla.'); return; }
-    const next = editingPhrase === null ? [...custom, text] : custom.map((item, index) => index === editingPhrase ? text : item);
-    if (!(cloud ? await cloud.save('vocabulary', next) : writeStorage(customKey, next))) { setStatus('No se pudo guardar la frase. Inténtalo de nuevo.'); return; }
-    setCustom(next); setNewPhrase(''); setEditingPhrase(null); setCategory('Mis frases'); setStatus('Frase guardada.');
-  }
-
-  async function removePhrase(index) {
-    if (editingPhrase !== null) { setStatus('Guarda o cancela la edición antes de eliminar una frase.'); return; }
-    if (!window.confirm(`¿Eliminar la frase «${custom[index]}»?`)) return;
-    const next = custom.filter((_, i) => i !== index);
-    if (!(cloud ? await cloud.save('vocabulary', next) : writeStorage(customKey, next))) { setStatus('No se pudo eliminar la frase.'); return; }
-    setCustom(next); setStatus('Frase eliminada.');
-  }
-
-  async function movePhrase(index, direction) {
-    if (editingPhrase !== null) { setStatus('Guarda o cancela la edición antes de ordenar las frases.'); return; }
-    const next = moverElemento(custom, index, direction);
-    if (!(cloud ? await cloud.save('vocabulary', next) : writeStorage(customKey, next))) { setStatus('No se pudo cambiar el orden.'); return; }
-    setCustom(next); setStatus('Orden actualizado.');
-  }
-
   async function saveVoice(event) {
     event.preventDefault();
-    if (!(cloud ? await cloud.save('voice', voice) : writeStorage(voiceKey, voice))) { setStatus('No se pudieron guardar los ajustes de voz.'); return; }
+    if (!practice && !(cloud ? await cloud.save('voice', voice) : writeStorage(voiceKey, voice))) { setStatus('No se pudieron guardar los ajustes de voz.'); return; }
     setSavedVoice(voice);
-    setStatus('Ajustes de voz guardados.');
+    setStatus(practice ? 'Ajustes de voz temporales para la práctica.' : 'Ajustes de voz guardados.');
   }
 
   async function saveScan(scan) {
     const next = { ...savedVoice, scan };
-    const ok = cloud ? await cloud.save('voice', next) : writeStorage(voiceKey, next);
+    const ok = practice ? true : cloud ? await cloud.save('voice', next) : writeStorage(voiceKey, next);
     if (ok) { setSavedVoice(next); setVoice(current => ({ ...current, scan })); }
     return ok;
   }
@@ -145,7 +122,7 @@ export default function Comunicador({ visible, cloud }) {
   return <section className="wrap communicator page-content" aria-labelledby="comunicador-titulo">
     <p className="section-kicker">Tu espacio de comunicación</p>
     <h1 id="comunicador-titulo">Comunicador</h1>
-    <p>Selecciona palabras o frases para construir tu mensaje. También puedes escribirlo o editarlo.</p>{cloud?.supportMode && <p className="notice">Estás configurando un perfil compartido. La reproducción de mensajes está reservada para la cuenta de la persona usuaria.</p>}<label className="practice-toggle"><input type="checkbox" checked={practice} onChange={event => { const next = event.target.checked; if (next) { originalMessage.current = message; setMessage(''); } else { setMessage(originalMessage.current); originalMessage.current = ''; } setPractice(next); }} /> Modo de prueba</label>{practice && <p className="notice">Modo de prueba: el mensaje de ensayo no se guarda en el historial. Al salir se recuperará el mensaje anterior.</p>}
+    <p>Selecciona palabras o frases para construir tu mensaje. También puedes escribirlo o editarlo.</p>{cloud?.supportMode && <p className="notice">Estás ayudando con un perfil compartido. Revisa los mensajes con la persona usuaria; la reproducción requiere pulsar el botón y la IA pide confirmación antes de enviar texto.</p>}<label className="practice-toggle"><input type="checkbox" checked={practice} onChange={event => { const next = event.target.checked; if (next) { originalMessage.current = message; originalVoice.current = { voice, savedVoice }; setPracticeBoard(structuredClone(boardState.groups)); setMessage(''); } else { if (!window.confirm('¿Salir de la práctica y descartar todos los cambios temporales?')) return; aiAbort.current?.abort(); aiAbort.current = null; setAiBusy(false); setAiSuggestions([]); setAiStatus(''); setStatus('Práctica finalizada. Los cambios temporales se descartaron.'); setMessage(originalMessage.current); originalMessage.current = ''; if (originalVoice.current) { setVoice(originalVoice.current.voice); setSavedVoice(originalVoice.current.savedVoice); originalVoice.current = null; } } setPractice(next); }} /> Modo de prueba</label>{practice && <p className="notice">Los mensajes, pictogramas y ajustes son temporales y se descartarán al salir. La IA envía el texto al servicio externo si lo confirmas; ese envío no se puede deshacer.</p>}
     <div className="communicator-layout">
       <div className="message-panel">
         <h2>Tu mensaje</h2>
@@ -155,24 +132,24 @@ export default function Comunicador({ visible, cloud }) {
         {message.trim() && <details className="board-details"><summary>Ordenar o quitar palabras</summary><p>También puedes editar directamente el texto del mensaje.</p><ol className="word-list">{message.trim().split(/\s+/u).map((word, index, words) => <li key={index}><span>{word}</span><button type="button" disabled={index === 0} aria-label={`Mover ${word} antes`} onClick={() => setMessage(current => cambiarPalabra(current, index, -1))}>←</button><button type="button" disabled={index === words.length - 1} aria-label={`Mover ${word} después`} onClick={() => setMessage(current => cambiarPalabra(current, index, 1))}>→</button><button type="button" aria-label={`Quitar ${word}`} onClick={() => setMessage(current => cambiarPalabra(current, index, 'remove'))}>Quitar</button></li>)}</ol></details>}
         {showSuggestions && suggestions.length > 0 && <section aria-labelledby="sugerencias-titulo" className="suggestion-panel"><h3 id="sugerencias-titulo">Sugerencias</h3><p>Basadas en el mensaje y tus frases.</p><div className="message-actions">{suggestions.map(text => <button className="button secondary" type="button" key={text} onClick={() => append(text)}>{text}</button>)}<button className="button secondary" type="button" onClick={() => setShowSuggestions(false)}>Ocultar sugerencias</button></div></section>}
         {!showSuggestions && <button className="button secondary" type="button" onClick={() => setShowSuggestions(true)}>Mostrar sugerencias</button>}
-        {showSuggestions && <section className="suggestion-panel" aria-labelledby="ia-titulo"><h3 id="ia-titulo">Sugerencias con IA</h3><p>Obtén propuestas para completar o mejorar tu mensaje.</p><button className="button secondary" type="button" disabled={aiBusy || !message.trim() || message.length > 1000 || Boolean(cloud?.supportMode)} onClick={askAi}>Solicitar sugerencias con IA</button><p role="status">{aiStatus}</p><div className="message-actions">{aiSuggestions.map((text, index) => <button className="button secondary" type="button" key={index} onClick={() => { if (!window.confirm('¿Reemplazar el mensaje actual por esta propuesta para editarla?')) return; setMessage(text); setAiSuggestions([]); setAiStatus('Propuesta lista para editar.'); }}>{text}</button>)}</div></section>}
-        <div className="message-actions"><button className="button primary" type="button" data-barrido="true" data-scan-group="acciones" disabled={Boolean(cloud?.supportMode)} onClick={() => speak()}>Reproducir mensaje</button><button className="button secondary" type="button" data-barrido="true" data-scan-group="acciones" onClick={() => { if (supported) window.speechSynthesis.cancel(); setStatus('Reproducción detenida.'); }}>Detener voz</button><button className="button secondary" type="button" data-barrido="true" data-scan-group="acciones" onClick={() => { if (!message.trim()) { setStatus('El mensaje ya está vacío.'); return; } if (window.confirm('¿Borrar todo el mensaje?')) { setMessage(''); setStatus('Mensaje borrado.'); } }}>Borrar mensaje</button></div>
+        {showSuggestions && <section className="suggestion-panel" aria-labelledby="ia-titulo"><h3 id="ia-titulo">Sugerencias con IA</h3><p>Obtén propuestas para completar o mejorar tu mensaje.</p><button className="button secondary" type="button" disabled={aiBusy || !message.trim() || message.length > 1000} onClick={askAi}>Solicitar sugerencias con IA</button><p role="status">{aiStatus}</p><div className="message-actions">{aiSuggestions.map((text, index) => <button className="button secondary" type="button" key={index} onClick={() => { if (!window.confirm('¿Reemplazar el mensaje actual por esta propuesta para editarla?')) return; setMessage(text); setAiSuggestions([]); setAiStatus('Propuesta lista para editar.'); }}>{text}</button>)}</div></section>}
+        <div className="message-actions"><button className="button primary" type="button" data-barrido="true" data-scan-group="acciones" onClick={() => speak()}>Reproducir mensaje</button><button className="button secondary" type="button" data-barrido="true" data-scan-group="acciones" onClick={() => { if (supported) window.speechSynthesis.cancel(); setStatus('Reproducción detenida.'); }}>Detener voz</button><button className="button secondary" type="button" data-barrido="true" data-scan-group="acciones" onClick={() => { if (!message.trim()) { setStatus('El mensaje ya está vacío.'); return; } if (window.confirm('¿Borrar todo el mensaje?')) { setMessage(''); setStatus('Mensaje borrado.'); } }}>Borrar mensaje</button></div>
         <p role="status" className="status" aria-live="polite">{status}</p><Dictado onText={append} visible={visible} practice={practice} /><Barrido visible={visible} category={activeCategory} settings={voice.scan} onSave={saveScan} /><Mirada visible={visible} />
         <Historial cloud={cloud} message={message} practice={practice} onUse={text => { if (message.trim() && !window.confirm('¿Reemplazar el mensaje actual con la frase guardada?')) return; setMessage(text); setStatus('Frase lista para revisar.'); }} />
-        <details className="board-details"><summary>Opciones de voz</summary><form onSubmit={saveVoice} className="voice-form"><label htmlFor="voice">Voz</label><select id="voice" value={voice.id} onChange={event => setVoice({ ...voice, id: event.target.value })}><option value="">Voz predeterminada</option>{voices.map(item => <option value={item.voiceURI} key={item.voiceURI}>{item.name} ({item.lang})</option>)}</select><label htmlFor="rate">Velocidad: {voice.rate}</label><input id="rate" type="range" min="0.5" max="2" step="0.1" value={voice.rate} onChange={event => setVoice({ ...voice, rate: Number(event.target.value) })} /><label htmlFor="volume">Volumen: {Math.round(voice.volume * 100)} %</label><input id="volume" type="range" min="0" max="1" step="0.1" value={voice.volume} onChange={event => setVoice({ ...voice, volume: Number(event.target.value) })} /><button className="button secondary" type="button" disabled={Boolean(cloud?.supportMode)} onClick={() => speak('Esta es una prueba de voz.')}>Reproducir mensaje de prueba</button><button className="button secondary" type="submit">Guardar voz</button></form><p className="field-hint">La prueba no cambia el mensaje ni se guarda en el historial. Las voces dependen del navegador y del dispositivo.</p></details>
+        <details className="board-details"><summary>Opciones de voz</summary><form onSubmit={saveVoice} className="voice-form"><label htmlFor="voice">Voz</label><select id="voice" value={voice.id} onChange={event => setVoice({ ...voice, id: event.target.value })}><option value="">Voz predeterminada</option>{voices.map(item => <option value={item.voiceURI} key={item.voiceURI}>{item.name} ({item.lang})</option>)}</select><label htmlFor="rate">Velocidad: {voice.rate}</label><input id="rate" type="range" min="0.5" max="2" step="0.1" value={voice.rate} onChange={event => setVoice({ ...voice, rate: Number(event.target.value) })} /><label htmlFor="volume">Volumen: {Math.round(voice.volume * 100)} %</label><input id="volume" type="range" min="0" max="1" step="0.1" value={voice.volume} onChange={event => setVoice({ ...voice, volume: Number(event.target.value) })} /><button className="button secondary" type="button" onClick={() => speak('Esta es una prueba de voz.')}>Reproducir mensaje de prueba</button><button className="button secondary" type="submit">Guardar voz</button></form><p className="field-hint">La prueba no cambia el mensaje ni se guarda en el historial. Las voces dependen del navegador y del dispositivo.</p></details>
       </div>
       <div className="board-panel">
         <h2>Elige palabras y frases</h2>
         <p>Elige una categoría y luego selecciona lo que quieres añadir.</p>
         <div className="category-list" role="group" aria-label="Categorías de frases">{[...Object.keys(categories), 'Mis frases', ...boardState.groups.filter(group => !esMisFrases(group.name)).map(group => `personal:${group.name}`)].map(item => <button type="button" className="category-button" data-barrido="true" data-scan-group="categorias" aria-pressed={activeCategory === item} key={item} onClick={() => { setCategory(item); setStatus(`Categoría ${item.replace(/^personal:/, '')} seleccionada.`); }}>{item.startsWith('personal:') ? `${item.slice(9)} (personal)` : item}</button>)}</div>
         <details className="board-details"><summary>Mensajes rápidos</summary><p>Al elegir uno se coloca en tu mensaje para que puedas revisarlo y decidir si quieres reproducirlo. No contacta a servicios de emergencia.</p><div className="message-actions">{['Necesito ayuda', 'Siento dolor', 'Sí', 'No', 'Es urgente'].map(text => <button className="button secondary" type="button" key={text} onClick={() => { if (message.trim() && !window.confirm('¿Reemplazar el mensaje actual con esta frase rápida?')) return; setMessage(text); setStatus('Mensaje listo para revisar antes de reproducir.'); }}>{text}</button>)}</div></details>
-        <div className={`phrase-grid mode-${communication === 'Texto' ? 'texto' : 'ambos'}`}>{cards.map(({ icon, text, image, personal: personalItem }, index) => <div className="phrase-card" key={`${text}-${index}`}><button type="button" className="phrase-button" data-barrido="true" onClick={() => append(text)} aria-label={text}>{communication !== 'Texto' && (image ? <img className="personal-card-image" src={image} alt="" /> : !personal && !personalItem && pictograma(text) ? <span className="pictogram" aria-hidden="true" style={pictograma(text)} /> : <span className="custom-card-symbol" aria-hidden="true">{icon}</span>)}<strong>{text}</strong></button>{activeCategory === 'Mis frases' && !personalItem && <div className="phrase-tools"><button type="button" aria-label={`Editar frase ${text}`} onClick={() => { if (editingPhrase !== null && editingPhrase !== index && !window.confirm('¿Descartar la edición actual?')) return; setNewPhrase(text); setEditingPhrase(index); document.getElementById('editor-frase').open = true; document.getElementById('frase-personal').focus(); }}>Editar</button><button type="button" aria-label={`Mover antes ${text}`} disabled={index === 0} onClick={() => movePhrase(index, -1)}>←</button><button type="button" aria-label={`Mover después ${text}`} disabled={index === custom.length - 1} onClick={() => movePhrase(index, 1)}>→</button><button type="button" aria-label={`Eliminar frase ${text}`} onClick={() => removePhrase(index)}>Eliminar</button></div>}</div>)}</div>
+        <div className={`phrase-grid mode-${communication === 'Texto' ? 'texto' : 'ambos'}`}>{cards.map(({ icon, text, image, personal: personalItem }, index) => <div className="phrase-card" key={`${text}-${index}`}><button type="button" className="phrase-button" data-barrido="true" onClick={() => append(text)} aria-label={text}>{communication !== 'Texto' && (image ? <img className="personal-card-image" src={image} alt="" /> : !personal && !personalItem && pictograma(text) ? <span className="pictogram" aria-hidden="true" style={pictograma(text)} /> : <span className="custom-card-symbol" aria-hidden="true">{icon}</span>)}<strong>{text}</strong></button></div>)}</div>
         {personal && personal.items.length === 0 && <p>Esta categoría aún no tiene botones. Puedes añadirlos en «Administrar categorías del tablero».</p>}
         {activeCategory === 'Mis frases' && cards.length === 0 && <p>Aún no tienes frases guardadas. Puedes añadir una abajo.</p>}
         {category === 'Ayuda' && <p className="field-hint">Estas frases no envían avisos ni contactan servicios de emergencia.</p>}
-        <PreferenciasComunicacion cloud={cloud} board={boardState.groups} setCategory={setCategory} setShowSuggestions={setShowSuggestions} setCommunication={setCommunication} />
-        <TableroPersonal cloud={cloud} onBoardChange={onBoardChange} />
-        {activeCategory === 'Mis frases' && <details id="editor-frase" className="board-details"><summary>Administrar mis frases</summary><p>Estas frases aparecen en la categoría «Mis frases». Para añadir imágenes o crear otras categorías, usa «Administrar categorías del tablero».</p><form onSubmit={addPhrase} className="custom-form"><label htmlFor="frase-personal">Frase</label><input id="frase-personal" value={newPhrase} maxLength="120" onChange={event => setNewPhrase(event.target.value)} /><button className="button secondary" type="submit">Guardar frase</button>{editingPhrase !== null && <button className="button secondary" type="button" onClick={() => { setEditingPhrase(null); setNewPhrase(''); }}>Cancelar edición</button>}</form><p className="field-hint">{cloud ? 'Las frases se guardan en el perfil seleccionado.' : 'Las frases se guardan en este navegador y son visibles para quien use el dispositivo.'}</p></details>}
+        <PreferenciasComunicacion key={practice ? "preferencias-practica" : "preferencias-normal"} practice={practice} cloud={cloud} board={boardState.groups} setCategory={setCategory} setShowSuggestions={setShowSuggestions} setCommunication={setCommunication} />
+        <TableroPersonal key={practice ? "tablero-practica" : "tablero-normal"} practice={practice} initialBoard={practiceBoard} cloud={cloud} onBoardChange={onBoardChange} legacyPhrases={custom} />
+
       </div>
     </div>
   </section>;

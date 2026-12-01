@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import Cuenta from './Cuenta';
+import { readStorage, settingsKey } from './almacenamiento.js';
 import { perfilIncompleto } from './perfiles.js';
 import { supabase, guardarPreferencia } from './nube';
 import { BrowserRouter, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
@@ -20,6 +21,7 @@ function Paginas() {
   const [revision, setRevision] = useState(0);
   const [supportNotice, setSupportNotice] = useState('');
   const [offline, setOffline] = useState(false);
+  const [practice, setPractice] = useState(false);
   const [profileNotice, setProfileNotice] = useState(null);
   const [dismissedProfile, setDismissedProfile] = useState('');
   const userId = session?.user?.id;
@@ -38,7 +40,7 @@ function Paginas() {
     const { data: listener } = supabase.auth.onAuthStateChange((event, next) => {
       if (!active) return;
       setSession(next); setTarget(current => event === 'SIGNED_OUT' ? '' : current || next?.user.id || '');
-      if (event === 'SIGNED_OUT') { setOffline(false); setRecovery(false); }
+      if (event === 'SIGNED_OUT') { setOffline(false); setRecovery(false); setPractice(false); }
       if (event === 'PASSWORD_RECOVERY') setRecovery(true);
     });
     return () => { active = false; listener.subscription.unsubscribe(); };
@@ -109,8 +111,8 @@ function Paginas() {
     {!authReady ? <section className="wrap page-content" role="status">Comprobando sesión…</section> : authError ? <section className="wrap page-content" role="alert"><p>{authError}</p><button className="button secondary" type="button" onClick={() => { setAuthReady(false); setAuthError(''); setAuthRetry(value => value + 1); }}>Reintentar</button></section> : !session || recovery ? <Cuenta key={session?.user?.id || 'anon'} session={session} recovery={recovery} onRecoveryDone={() => setRecovery(false)} onChange={() => setRevision(value => value + 1)} target={target} setTarget={setTarget} preferences={remote} /> : <>
     {profileNotice?.userId === userId && profileNotice.incomplete && dismissedProfile !== userId && location.pathname !== '/cuenta' && <div className="wrap notice profile-notice" role="status"><p>Completa tu perfil cuando quieras para registrar tus preferencias.</p><NavLink className="button secondary" to="/cuenta">Ir a Mi cuenta</NavLink><button className="button secondary" type="button" onClick={() => setDismissedProfile(userId)}>Cerrar</button></div>}
     {supportNotice && <p className="wrap notice" role="status">{supportNotice}</p>}
-    {offline && <div className="wrap notice" role="status"><p>Estás usando los datos de este navegador. No son los datos de tu cuenta y los cambios no se sincronizan automáticamente.</p><button type="button" className="button secondary" onClick={() => { if (window.confirm('Al volver a la cuenta, el mensaje en pantalla cambiará. ¿Continuar?')) { setOffline(false); setRevision(value => value + 1); } }}>Volver a intentar con mi cuenta</button></div>}
-    {location.pathname === '/ayuda' ? <section className="wrap page-content" aria-labelledby="ayuda-titulo"><h1 id="ayuda-titulo">Ayuda para usar VozPropia</h1><div className="form-card"><h2>Crear y decir un mensaje</h2><p>En el comunicador, selecciona pictogramas o escribe. Revisa el texto y pulsa «Reproducir mensaje» cuando quieras decirlo. Puedes detener la voz o corregir el mensaje.</p><h2>Ajustes de accesibilidad</h2><p>Abre el botón flotante de accesibilidad para probar contraste, tamaño, espaciado y controles. Guarda los cambios o cancélalos para volver atrás.</p><h2>Barrido y pulsador</h2><p>Abre «Acceso por barrido», elige el tiempo y el orden, e inicia el recorrido. Selecciona la opción resaltada con el botón correspondiente. Un pulsador configurado para Espacio o Intro puede usarse tras comprobarlo en tu dispositivo.</p><h2>Apoyo y privacidad</h2><p>En Cuenta puedes autorizar o revocar una cuenta de apoyo. El apoyo autorizado puede modificar ajustes y vocabulario; la persona usuaria decide cuándo reproducir su mensaje. Los perfiles locales son visibles para quien use el navegador.</p><h2>Si algo falla</h2><p>Si la voz no está disponible, conserva y revisa el texto. Si falla un guardado, mantén abierta la página y vuelve a intentarlo. Las frases de ayuda no contactan servicios de emergencia.</p></div></section> : <Routes><Route path="/cuenta" element={<Cuenta key={session.user.id} session={session} recovery={recovery} onRecoveryDone={() => setRecovery(false)} onChange={() => setRevision(value => value + 1)} target={target} setTarget={setTarget} preferences={remote} />} /><Route path="/" element={<section id="inicio" className="intro wrap" aria-labelledby="titulo">
+    {offline && !practice && <div className="wrap notice" role="status"><p>Estás usando los datos de este navegador. No son los datos de tu cuenta y los cambios no se sincronizan automáticamente.</p><button type="button" className="button secondary" onClick={() => { if (window.confirm('Al volver a la cuenta, el mensaje en pantalla cambiará. ¿Continuar?')) { setOffline(false); setRevision(value => value + 1); } }}>Volver a intentar con mi cuenta</button></div>}
+    {location.pathname === '/ayuda' ? <section className="wrap page-content" aria-labelledby="ayuda-titulo"><h1 id="ayuda-titulo">Ayuda para usar VozPropia</h1><div className="form-card"><h2>Crear y decir un mensaje</h2><p>En el comunicador, selecciona pictogramas o escribe. Revisa el texto y pulsa «Reproducir mensaje» cuando quieras decirlo. Puedes detener la voz o corregir el mensaje.</p><h2>Ajustes de accesibilidad</h2><p>Abre el botón flotante de accesibilidad para probar contraste, tamaño, espaciado y controles. Guarda los cambios o cancélalos para volver atrás.</p><h2>Barrido y pulsador</h2><p>Abre «Acceso por barrido», elige el tiempo y el orden, e inicia el recorrido. Selecciona la opción resaltada con el botón correspondiente. Un pulsador configurado para Espacio o Intro puede usarse tras comprobarlo en tu dispositivo.</p><h2>Apoyo y privacidad</h2><p>En Cuenta puedes autorizar o revocar una cuenta de apoyo. El apoyo autorizado puede modificar ajustes y vocabulario; la persona usuaria decide cuándo reproducir su mensaje. Los perfiles locales son visibles para quien use el navegador.</p><h2>Si algo falla</h2><p>Si la voz no está disponible, conserva y revisa el texto. Si falla un guardado, mantén abierta la página y vuelve a intentarlo. Las frases de ayuda no contactan servicios de emergencia.</p></div></section> : <Routes><Route path="/cuenta" element={practice ? <section className="wrap page-content"><h1>Modo de prueba activo</h1><p>Para modificar la cuenta, vuelve al comunicador y finaliza la práctica.</p><NavLink className="button secondary" to="/comunicador">Volver al comunicador</NavLink></section> : <Cuenta key={session.user.id} session={session} recovery={recovery} onRecoveryDone={() => setRecovery(false)} onChange={() => setRevision(value => value + 1)} target={target} setTarget={setTarget} preferences={remote} />} /><Route path="/" element={<section id="inicio" className="intro wrap" aria-labelledby="titulo">
       <div className="intro-copy">
         <p className="eyebrow">Comunicación aumentativa y alternativa</p>
         <h1 id="titulo"><span>Tu voz,</span><br />tus decisiones.</h1>
@@ -118,11 +120,11 @@ function Paginas() {
         <NavLink className="button primary intro-action" to="/comunicador">Abrir comunicador</NavLink>
       </div>
     </section>} /><Route path="/usuarios" element={<Navigate to="/cuenta" replace />} /><Route path="/comunicador" element={null} /><Route path="*" element={<section className="wrap page-content"><h1>Página no encontrada</h1><NavLink to="/">Volver al inicio</NavLink></section>} /></Routes>}
-    <div hidden={location.pathname !== "/comunicador"}>{authReady && (!session || cloud || offline) ? <Comunicador key={session && !offline ? target : 'local'} cloud={offline ? null : cloud} visible={location.pathname === "/comunicador"} /> : <div className="wrap page-content" role="status">{remoteError || 'Cargando preferencias…'} {remoteError && <><button type="button" onClick={() => setRevision(value => value + 1)}>Reintentar</button> {target === userId && <button type="button" onClick={() => setOffline(true)}>Usar datos locales de este navegador</button>}</>}</div>}</div>
+    <div hidden={location.pathname !== "/comunicador"}>{authReady && (!session || cloud || offline) ? <Comunicador key={session && !offline ? target : 'local'} cloud={offline ? null : cloud} practice={practice} setPractice={setPractice} visible={location.pathname === "/comunicador"} /> : <div className="wrap page-content" role="status">{remoteError || 'Cargando preferencias…'} {remoteError && <><button type="button" onClick={() => setRevision(value => value + 1)}>Reintentar</button> {target === userId && <button type="button" onClick={() => setOffline(true)}>Usar datos locales de este navegador</button>}</>}</div>}</div>
     </>}
   </main>
   <footer className="wrap footer"><span><strong>VozPropia</strong> · Un espacio para cada voz</span></footer>
-  {authReady && <Accesibilidad key={session && !offline ? `${target}-${cloud ? 'ready' : 'pending'}` : 'local'} cloud={session && !offline ? cloud || { accessibility: {}, save: async () => false } : null} />}
+  {authReady && <Accesibilidad key={`${practice ? 'practice' : 'normal'}-${session && !offline ? `${target}-${cloud ? 'ready' : 'pending'}` : 'local'}`} cloud={practice ? { accessibility: cloud?.accessibility || readStorage(settingsKey, {}), save: async () => true } : session && !offline ? cloud || { accessibility: {}, save: async () => false } : null} />}
     </>
   );
 }
