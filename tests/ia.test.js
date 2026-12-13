@@ -30,3 +30,11 @@ test('sin clave, con texto inválido o con error remoto no entrega propuestas', 
   await run(createAiServer({ key: 'test', fetchApi: async () => ({ ok: false, status: 429 }) }), async url => { const result = await fetch(url, options('hola')); assert.match((await result.json()).error, /límite/); });
   await run(createAiServer({ key: 'test', fetchApi: async () => ({ ok: false, status: 401 }) }), async url => { const result = await fetch(url, options('hola')); assert.match((await result.json()).error, /clave/); });
 });
+
+test('limita solicitudes de IA en la ventana configurada', async () => {
+  const fetchApi = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ suggestions: ['Hola.'] }) } }] }) });
+  await run(createAiServer({ key: 'test', fetchApi, maxRequestsPerMinute: 1 }), async url => {
+    assert.equal((await fetch(url, options('hola'))).status, 200);
+    assert.equal((await fetch(url, options('hola'))).status, 429);
+  });
+});

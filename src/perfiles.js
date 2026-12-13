@@ -1,8 +1,14 @@
+import { leerDiscapacidades } from './discapacidades.js';
 export const emptyDraft = { nombre: '', apellido: '', rol: '', discapacidad: 'No especificada', acceso: 'Por definir', apoyo: '' };
 export const nombreCompleto = user => [user.nombre, user.apellido].filter(Boolean).join(' ');
 
 export function perfilIncompleto(data, error) {
-  return !error && (!data?.nombre?.trim() || !data?.apellido?.trim() || !data?.rol?.trim());
+  if (error) return false;
+  if (![data?.nombre, data?.apellido, data?.rol].every(value => typeof value === 'string' && value.trim())) return true;
+  if (!['Persona usuaria del comunicador', 'Familiar o cuidador de apoyo', 'Profesional de apoyo en comunicación'].includes(data.rol)) return true;
+  if (data.rol !== 'Persona usuaria del comunicador') return false;
+  const opciones = leerDiscapacidades(data.discapacidad);
+  return !opciones.length || (opciones.includes('Del habla') && !['No hablo', 'Hablo con dificultad'].includes(data.habla));
 }
 
 export function proximoCambioRol(value) {

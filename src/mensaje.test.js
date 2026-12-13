@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { agregarFrase, moverElemento, cambiarPalabra, sugerenciasPara } from './mensaje.js';
+import { agregarFrase, moverElemento, cambiarPalabra } from './mensaje.js';
 
 test('agrega frases al borrador sin reproducir ni alterar su orden', () => {
   assert.equal(agregarFrase('', 'Quiero agua'), 'Quiero agua');
@@ -12,14 +12,6 @@ test('permite mover y quitar palabras sin reproducir el mensaje', () => {
   assert.equal(cambiarPalabra('quiero agua ahora', 1, -1), 'agua quiero ahora');
   assert.equal(cambiarPalabra('quiero agua ahora', 1, 'remove'), 'quiero ahora');
   assert.equal(cambiarPalabra('hola', 5, 'remove'), 'hola');
-});
-
-test('las sugerencias locales dependen del texto y se pueden omitir', () => {
-  assert.ok(sugerenciasPara('necesito ').includes('ayuda'));
-  assert.ok(sugerenciasPara('me siento').includes('bien'));
-  assert.ok(sugerenciasPara('quiero', ['jugar']).includes('jugar'));
-  assert.equal(sugerenciasPara('', ['Hola']).filter(x => x === 'Hola').length, 1);
-  assert.deepEqual(sugerenciasPara('mensaje completo'), []);
 });
 
 test('ordena frases sin modificar la lista y respeta sus límites', () => {

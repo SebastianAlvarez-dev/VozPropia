@@ -9,6 +9,12 @@ export function imagenValida(value) {
 
 export const esMisFrases = name => name.trim().toLocaleLowerCase('es') === 'mis frases';
 
+export function categoriasDisponibles(base, groups, phrases) {
+  const personales = groups.filter(group => !esMisFrases(group.name)).map(group => `personal:${group.name}`);
+  const tieneFrases = phrases.length > 0 || groups.some(group => esMisFrases(group.name));
+  return [...base, ...(tieneFrases ? ['Mis frases'] : []), ...personales];
+}
+
 export function categoriaActiva(category, groups, ready) {
   if (category.startsWith('personal:') && esMisFrases(category.slice(9))) return 'Mis frases';
   if (category.startsWith('personal:') && ready && !groups.some(group => `personal:${group.name}` === category)) return 'Palabras';

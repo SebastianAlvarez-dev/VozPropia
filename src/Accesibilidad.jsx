@@ -56,17 +56,21 @@ export default function Accesibilidad({ cloud }) {
 
   async function save(event) {
     event.preventDefault();
-    const next = normalizeSettings(draft);
-    if (!(cloud ? await cloud.save('accessibility', next) : writeStorage(settingsKey, next))) { setStatus('No se pudieron guardar los ajustes en este navegador.'); return; }
+    if (cloud?.supportMode && !window.confirm('Pide a la persona titular que revise los ajustes. ¿Desea guardarlos?')) return;
+    const next = { ...cloud?.accessibility, ...normalizeSettings(draft) };
+    let ok = false;
+    try { ok = cloud ? await cloud.save('accessibility', next) : writeStorage(settingsKey, next); } catch { /* El borrador permanece disponible para reintentar. */ }
+    if (!ok) { setStatus('No se pudieron guardar los ajustes. Revisa la conexión e inténtalo de nuevo.'); return; }
     setSaved(next);
     closeMenu();
   }
 
   async function reset() {
-    if (!window.confirm('¿Restablecer los ajustes de accesibilidad? Los usuarios registrados no se borrarán.')) return;
-    if (!(cloud ? await cloud.save('accessibility', defaults) : writeStorage(settingsKey, defaults))) { setStatus('No se pudieron restablecer los ajustes en este navegador.'); return; }
-    setSaved(defaults);
-    setDraft(defaults);
+    if (!window.confirm(cloud?.supportMode ? 'Pide a la persona titular que revise el cambio. ¿Desea restablecer los ajustes de accesibilidad?' : '¿Restablecer los ajustes de accesibilidad? Los usuarios registrados no se borrarán.')) return;
+    const next = { ...cloud?.accessibility, ...defaults };
+    if (!(cloud ? await cloud.save('accessibility', next) : writeStorage(settingsKey, next))) { setStatus('No se pudieron restablecer los ajustes en este navegador.'); return; }
+    setSaved(next);
+    setDraft(next);
     setStatus('Ajustes restablecidos.');
   }
 

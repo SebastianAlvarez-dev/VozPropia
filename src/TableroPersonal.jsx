@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
 import { supabase } from './nube';
-import { readStorage, writeStorage } from './almacenamiento';
+import { readStorage } from './almacenamiento';
 import { moverElemento } from './mensaje';
 import { imagenValida, normalizarTablero, importarFrasesTablero, frasesPendientes, esMisFrases, destinoCategoria, moverCategoria, puedeOrdenarCategorias } from './tablero';
 
 const key = 'vozpropia-tableros-v1';
 const icons = [['💬', 'Conversación'], ['💧', 'Agua'], ['🍽️', 'Comida'], ['🏠', 'Casa'], ['👤', 'Persona'], ['🙂', 'Bienestar'], ['❤️', 'Afecto'], ['🙋', 'Ayuda']];
 
-export default function TableroPersonal({ cloud, onBoardChange, legacyPhrases, practice, initialBoard }) {
+export default function TableroPersonal({ cloud, onBoardChange, legacyPhrases }) {
   const ownerId = cloud?.owner_id;
-  const [board, setBoard] = useState(() => practice ? normalizarTablero(initialBoard) : ownerId ? [] : normalizarTablero(readStorage(key, [])));
+  const [board, setBoard] = useState(() => ownerId ? [] : normalizarTablero(cloud?.guest ? cloud.board : readStorage(key, [])));
   const [draft, setDraft] = useState(null);
   const [selected, setSelected] = useState(0);
   const [categoryName, setCategoryName] = useState('');
@@ -17,7 +17,7 @@ export default function TableroPersonal({ cloud, onBoardChange, legacyPhrases, p
   const [icon, setIcon] = useState(icons[0][0]);
   const [image, setImage] = useState('');
   const [editIndex, setEditIndex] = useState(null);
-  const [ready, setReady] = useState(practice || !ownerId);
+  const [ready, setReady] = useState(!ownerId);
   const [exists, setExists] = useState(false);
   const [version, setVersion] = useState(null);
   const [changed, setChanged] = useState(false);
@@ -28,13 +28,12 @@ export default function TableroPersonal({ cloud, onBoardChange, legacyPhrases, p
 
   async function load() {
     if (!ownerId) return;
-    setReady(false);
     const { data, error } = await supabase.from('vp_boards').select('board,version').eq('owner_id', ownerId).maybeSingle().catch(() => ({ error: true }));
-    if (error) { setStatus('No se pudo cargar el tablero. Revisa la conexión y vuelve a intentar.'); return; }
+    if (error) { setStatus('No se pudo actualizar el tablero. Los datos que ya estaban visibles se conservan; revisa la conexión y vuelve a intentar.'); return; }
     setBoard(normalizarTablero(data?.board)); setExists(Boolean(data)); setVersion(data?.version ?? null); setChanged(false); setReady(true); setStatus('Tablero actualizado.');
   }
   useEffect(() => {
-    if (!ownerId || practice) return;
+    if (!ownerId) return;
     let active = true;
     supabase.from('vp_boards').select('board,version').eq('owner_id', ownerId).maybeSingle().then(({ data, error }) => {
       if (!active) return;
@@ -42,12 +41,12 @@ export default function TableroPersonal({ cloud, onBoardChange, legacyPhrases, p
       else { setBoard(normalizarTablero(data?.board)); setExists(Boolean(data)); setVersion(data?.version ?? null); setReady(true); }
     }).catch(() => { if (active) setStatus('No se pudo cargar el tablero. Revisa la conexión y vuelve a intentar.'); });
     return () => { active = false; };
-  }, [ownerId, practice]);
+  }, [ownerId]);
 
   useEffect(() => { onBoardChange(board, ready); }, [board, ready, onBoardChange]);
 
   useEffect(() => {
-    if (!ownerId || !ready || practice) return;
+    if (!ownerId || !ready) return;
     let active = true;
     async function check() {
       try {
@@ -58,7 +57,7 @@ export default function TableroPersonal({ cloud, onBoardChange, legacyPhrases, p
     const timer = setInterval(check, 15000);
     window.addEventListener('focus', check);
     return () => { active = false; clearInterval(timer); window.removeEventListener('focus', check); };
-  }, [ownerId, ready, version, practice]);
+  }, [ownerId, ready, version]);
 
   function addCategory(event) {
     event.preventDefault(); const name = categoryName.trim();
@@ -93,24 +92,26 @@ export default function TableroPersonal({ cloud, onBoardChange, legacyPhrases, p
   }
   function updateItems(items) { setDraft(draft.map((group, i) => i === selected ? { ...group, items } : group)); }
   async function save() {
+    if (!cloud?.guest && (!cloud?.supportMode || !ownerId)) { setStatus('Solo una cuenta de apoyo autorizada puede editar este tablero.'); return; }
     if (new Blob([JSON.stringify(draft)]).size > 1000000) { setStatus('El tablero supera 1 MB. Quita o reduce algunas imágenes.'); return; }
     if (!window.confirm(cloud?.supportMode ? 'Pide a la persona usuaria que revise y confirme estos cambios. ¿Desea guardar el tablero?' : '¿Guardar esta organización del tablero?')) return;
     setBusy(true);
     let ok;
-    if (practice) ok = true;
+    if (cloud?.guest) ok = await cloud.save('board', draft);
     else if (ownerId) {
-      if (!exists && cloud.supportMode) { setStatus('La persona usuaria debe guardar primero su tablero antes de que pueda editarlo una cuenta de apoyo.'); setBusy(false); return; }
       try {
         const result = exists ? await supabase.from('vp_boards').update({ board: draft }).eq('owner_id', ownerId).eq('version', version).select('version').maybeSingle() : await supabase.from('vp_boards').insert({ owner_id: ownerId, board: draft }).select('version').maybeSingle();
         ok = !result.error && Boolean(result.data);
         if (ok) { setVersion(result.data.version); setChanged(false); }
         else if (!result.error || result.error.code === '23505') { setChanged(true); setStatus('El tablero cambió en otra sesión o ya no tienes acceso. El borrador se conserva; copia tus cambios, cancela la edición y actualiza el tablero antes de volver a guardarlo.'); setBusy(false); return; }
       } catch { ok = false; }
-    } else ok = writeStorage(key, draft);
-    if (ok) { setBoard(draft); setExists(true); setDraft(null); setPreview(false); setSelected(0); setStatus(practice ? 'Tablero temporal listo para la práctica.' : 'Tablero guardado.'); }
+    }
+    if (ok) { setBoard(draft); setExists(true); setDraft(null); setPreview(false); setSelected(0); setStatus('Tablero guardado.'); }
     else setStatus('No se pudo guardar. Los cambios permanecen para volver a intentarlo.');
     setBusy(false);
   }
+
+  if (!cloud?.supportMode && !cloud?.guest) return <>{(!ready || status.startsWith('No se pudo')) && <p role="status">{status || 'Cargando tablero…'} {status && <button type="button" className="button secondary" onClick={load}>Reintentar</button>}</p>}{changed && <div className="notice" role="status"><p>Hay cambios disponibles en tu tablero.</p><button className="button secondary" type="button" onClick={load}>Actualizar tablero</button></div>}</>;
 
   return <details className="board-details"><summary>Administrar categorías del tablero</summary>
     {!ready ? <><p role="status">{status || 'Cargando tablero…'}</p><button type="button" className="button secondary" onClick={load}>Reintentar</button></> : <>

@@ -6,7 +6,7 @@ import { supabase } from './nube';
 const key = 'vozpropia-preferencias-comunicacion-v1';
 import { categoriasBase as categories, normalizarPreferencias as normalize } from './preferencias.js';
 
-export default function PreferenciasComunicacion({ cloud, setCategory, setShowSuggestions, setCommunication, board, practice }) {
+export default function PreferenciasComunicacion({ cloud, setCategory, setShowSuggestions, setCommunication, board }) {
   const ownerId = cloud?.owner_id;
   const [saved, setSaved] = useState(() => ownerId ? null : normalize(readStorage(key, {})));
   const [draft, setDraft] = useState(() => ownerId ? null : normalize(readStorage(key, {})));
@@ -35,26 +35,24 @@ export default function PreferenciasComunicacion({ cloud, setCategory, setShowSu
     if (!window.confirm(cloud?.supportMode ? 'Pide a la persona usuaria que revise las preferencias. ¿Desea guardarlas?' : '¿Guardar estas preferencias de comunicación?')) return;
     setBusy(true);
     let ok;
-    if (practice) ok = true;
-    else if (ownerId) {
+    if (ownerId) {
       if (!exists && cloud.supportMode) { setError('La persona usuaria debe guardar primero sus preferencias antes de que una cuenta de apoyo las modifique.'); setBusy(false); return; }
       try {
         const result = exists ? await supabase.from('vp_communication').update({ preferences: draft }).eq('owner_id', ownerId).select('owner_id').maybeSingle() : await supabase.from('vp_communication').insert({ owner_id: ownerId, preferences: draft }).select('owner_id').maybeSingle();
         ok = !result.error && Boolean(result.data);
       } catch { ok = false; }
     } else ok = writeStorage(key, draft);
-    if (ok) { setSaved(draft); setExists(true); setError(practice ? 'Preferencias temporales aplicadas a la práctica.' : 'Preferencias guardadas y aplicadas.'); }
+    if (ok) { setSaved(draft); setExists(true); setError('Preferencias guardadas y aplicadas.'); }
     else setError('No se pudieron guardar. El formulario conserva los cambios para reintentar.');
     setBusy(false);
   }
 
   return <details className="board-details"><summary>Preferencias de comunicación</summary>
-    <p>Configura solo lo indicado por la persona usuaria. La información de discapacidad no cambia estas opciones automáticamente.</p>
+    <p>Puedes cambiar estos ajustes cuando quieras. Elige lo que sea útil para comunicarte.</p>
     {!draft ? <><p role="status">{error || 'Cargando preferencias…'}</p>{error && <button className="button secondary" type="button" onClick={() => setRevision(value => value + 1)}>Reintentar</button>}</> : <form className="custom-form" onSubmit={save}>
       <label htmlFor="comm-type">Forma preferida de comunicación</label><select id="comm-type" value={draft.communication} onChange={e => setDraft({ ...draft, communication: e.target.value })}><option>Pictogramas y texto</option><option>Texto</option></select>
       <p className="field-hint">Elige si quieres ver pictogramas con texto o solo texto. Puedes cambiarlo cuando quieras.</p>
       <label htmlFor="comm-category">Categoría inicial del tablero</label><select id="comm-category" value={draft.category} onChange={e => setDraft({ ...draft, category: e.target.value })}>{categories.map(name => <option key={name}>{name}</option>)}{board.filter(group => !esMisFrases(group.name)).map(group => <option key={group.name} value={`personal:${group.name}`}>{group.name} (personal)</option>)}{draft.category.startsWith('personal:') && !board.some(group => `personal:${group.name}` === draft.category) && <option value={draft.category}>Categoría personal no disponible</option>}</select>
-      <label><input type="checkbox" checked={draft.suggestions} onChange={e => setDraft({ ...draft, suggestions: e.target.checked })} /> Mostrar sugerencias y opciones de IA al abrir el comunicador</label>
       <div className="message-actions"><button className="button primary" type="submit" disabled={busy}>Revisar y guardar preferencias</button><button className="button secondary" type="button" disabled={busy} onClick={() => { setDraft(saved); setError('Cambios descartados.'); }}>Cancelar cambios</button></div>
       <p role="status">{error}</p>
     </form>}

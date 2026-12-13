@@ -4,9 +4,9 @@ import { readStorage, writeStorage } from './almacenamiento';
 
 const localKey = 'vozpropia-historial-v1';
 
-export default function Historial({ cloud, message, practice, onUse }) {
+export default function Historial({ cloud, message, onUse }) {
   const ownerId = cloud?.owner_id || null;
-  const [items, setItems] = useState(() => { const saved = cloud ? [] : readStorage(localKey, []); return Array.isArray(saved) ? saved : []; });
+  const [items, setItems] = useState(() => { const saved = cloud?.guest ? cloud.history : cloud ? [] : readStorage(localKey, []); return Array.isArray(saved) ? saved : []; });
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [allowed, setAllowed] = useState(!cloud?.supportMode);
@@ -51,9 +51,13 @@ export default function Historial({ cloud, message, practice, onUse }) {
 
   async function save() {
     const text = message.trim();
-    if (!text || practice) return;
+    if (!text) return;
     setBusy(true);
-    if (cloud) {
+    if (cloud?.guest) {
+      const next = [{ id: crypto.randomUUID(), message: text, created_at: new Date().toISOString() }, ...items].slice(0, 100);
+      if (await cloud.save('history', next)) { setItems(next); setStatus('Frase guardada en la sesión de invitado.'); }
+      else setStatus('No se pudo guardar la frase. Tu mensaje sigue visible.');
+    } else if (cloud) {
       const { data, error } = await supabase.from('vp_history').insert({ message: text }).select('id,message,created_at').single();
       if (error) setStatus('No se pudo guardar la frase. Tu mensaje sigue visible.');
       else { setItems(current => [data, ...current].slice(0, 100)); setStatus('Frase guardada en tu historial.'); }
@@ -66,10 +70,11 @@ export default function Historial({ cloud, message, practice, onUse }) {
   }
 
   async function remove(item) {
-    if (practice) return;
     if (!window.confirm(`¿Eliminar del historial «${item.message}»?`)) return;
     setBusy(true);
-    if (cloud) {
+    if (cloud?.guest) {
+      if (!await cloud.save('history', items.filter(row => row.id !== item.id))) { setStatus('No se pudo eliminar la frase.'); setBusy(false); return; }
+    } else if (cloud) {
       const { data, error } = await supabase.from('vp_history').delete().eq('id', item.id).select('id').maybeSingle();
       if (error || !data) { setStatus('No se pudo eliminar la frase.'); setBusy(false); return; }
     } else if (!writeStorage(localKey, items.filter(row => row.id !== item.id))) { setStatus('No se pudo eliminar la frase.'); setBusy(false); return; }
@@ -77,10 +82,10 @@ export default function Historial({ cloud, message, practice, onUse }) {
   }
 
   return <details className="board-details"><summary>Historial de frases</summary>
-    <p>{cloud?.supportMode ? (allowed ? 'Puedes consultar este historial. Solo su titular puede añadir o eliminar frases.' : 'La persona titular debe autorizarte para consultar su historial.') : cloud ? 'Puedes autorizar por separado la lectura a una cuenta de apoyo desde Mi cuenta.' : 'Las frases guardadas aquí son visibles para quien use este navegador.'} Las pruebas no se guardan.</p>
-    <div className="history-actions">{!cloud?.supportMode && <button type="button" className="button secondary" disabled={busy || practice || !message.trim()} onClick={save}>Guardar mensaje en el historial</button>}
-    {cloud && <button type="button" className="button secondary" disabled={busy} onClick={load}>Actualizar historial</button>}</div>
+    <p>{cloud?.guest ? 'Las frases se borrarán al salir del modo invitado.' : cloud?.supportMode ? (allowed ? 'Puedes consultar este historial. Solo su titular puede añadir o eliminar frases.' : 'La persona titular debe autorizarte para consultar su historial.') : cloud ? 'Puedes autorizar por separado la lectura a una cuenta de apoyo desde Mi cuenta.' : 'Las frases guardadas aquí son visibles para quien use este navegador.'}</p>
+    <div className="history-actions">{!cloud?.supportMode && <button type="button" className="button secondary" disabled={busy} aria-disabled={!message.trim()} data-guia={message.trim() ? 'Guardar mensaje en el historial' : 'Guardar mensaje en el historial. Primero escribe o selecciona un mensaje.'} onClick={save}>Guardar mensaje en el historial</button>}
+    {cloud && !cloud.guest && <button type="button" className="button secondary" disabled={busy} onClick={load}>Actualizar historial</button>}</div>
     <p role="status">{status}</p>
-    {allowed && (items.length === 0 ? <p>No hay frases guardadas.</p> : <ul className="history-list">{items.map(item => <li key={item.id}><span>{item.message}</span>{!cloud?.supportMode && <><button type="button" onClick={() => onUse(item.message)}>Usar frase</button><button type="button" disabled={busy || practice} onClick={() => remove(item)}>Eliminar</button></>}</li>)}</ul>)}
+    {allowed && (items.length === 0 ? <p>No hay frases guardadas.</p> : <ul className="history-list">{items.map(item => <li key={item.id}><span tabIndex={0} data-guia={item.message}>{item.message}</span>{!cloud?.supportMode && <><button type="button" aria-label={`Usar frase: ${item.message}`} onClick={() => onUse(item.message)}>Usar frase</button><button type="button" aria-label={`Eliminar frase: ${item.message}`} disabled={busy} onClick={() => remove(item)}>Eliminar</button></>}</li>)}</ul>)}
   </details>;
 }

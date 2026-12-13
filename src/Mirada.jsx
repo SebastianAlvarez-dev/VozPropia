@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { objetivoMirada, puntosCalibracion } from './mirada.js';
+import { objetivoMirada, puntosCalibracion, estabilizarMirada, esAtajoMirada } from './mirada.js';
 
 const muestrasPorPunto = 5;
 let loadPromise;
@@ -25,6 +25,7 @@ export default function Mirada({ visible }) {
   const runRef = useRef(0);
   const pointRef = useRef(null);
   const highlightedRef = useRef(null);
+  const stableRef = useRef({ target: null, seen: 0 });
   const selectRef = useRef(null);
   const phaseRef = useRef('off');
 
@@ -44,11 +45,11 @@ export default function Mirada({ visible }) {
     document.getElementById(engine.params.videoContainerId)?.remove();
     document.getElementById(engine.params.gazeDotId)?.remove();
   }
-  function stop(message = 'Seguimiento detenido. Puedes usar teclado, toque o barrido.') {
+  function stop(message = 'Seguimiento detenido. Puedes usar teclado, toque o recorrido automático.') {
     runRef.current += 1;
     phaseRef.current = 'off'; setPhase('off');
     cleanup(engineRef.current); engineRef.current = null;
-    pointRef.current = null; highlight(null); setStatus(message);
+    pointRef.current = null; stableRef.current = { target: null, seen: 0 }; highlight(null); setStatus(message);
   }
   useEffect(() => {
     if (!visible && phaseRef.current !== 'off') stop();
@@ -64,10 +65,21 @@ export default function Mirada({ visible }) {
     if (phase !== 'active') return;
     selectRef.current?.focus();
     const timer = window.setInterval(() => {
-      if (pointRef.current && performance.now() - pointRef.current.time > 700) { pointRef.current = null; highlight(null); }
+      if (stableRef.current.target && performance.now() - stableRef.current.seen > 500) { pointRef.current = null; stableRef.current = { target: null, seen: 0 }; highlight(null); }
     }, 350);
     return () => window.clearInterval(timer);
   }, [phase]);
+
+  useEffect(() => {
+    if (phase !== 'active' || !visible) return;
+    function onKeyDown(event) {
+      if (!esAtajoMirada(event)) return;
+      event.preventDefault();
+      selectRef.current?.click();
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [phase, visible]);
 
   function calibrate(engine) {
     // Avoid WebGazer.clearData(): it clears the shared localforage database.
@@ -98,12 +110,15 @@ export default function Mirada({ visible }) {
       if (run !== runRef.current) { cleanup(engine); return; }
       engine.removeMouseEventListeners();
       const video = document.getElementById(engine.params.videoElementId);
-      video?.srcObject?.getVideoTracks?.().forEach(track => track.addEventListener('ended', () => { if (run === runRef.current) stop('Se perdió la cámara. Puedes usar teclado, toque o barrido.'); }, { once: true }));
+      video?.srcObject?.getVideoTracks?.().forEach(track => track.addEventListener('ended', () => { if (run === runRef.current) stop('Se perdió la cámara. Puedes usar teclado, toque o recorrido automático.'); }, { once: true }));
       engine.setGazeListener(data => {
         if (phaseRef.current !== 'active') return;
         const point = data && Number.isFinite(data.x) && Number.isFinite(data.y) ? { x: data.x, y: data.y, time: performance.now() } : null;
         pointRef.current = point;
-        highlight(objetivoMirada(point, performance.now(), (x, y) => document.elementFromPoint(x, y)));
+        const now = performance.now();
+        stableRef.current = estabilizarMirada(stableRef.current, objetivoMirada(point, now, (x, y) => document.elementFromPoint(x, y)), now);
+        if (now - stableRef.current.seen > 500) stableRef.current = { target: null, seen: 0 };
+        highlight(stableRef.current.target);
       });
       calibrate(engine);
     } catch {
@@ -111,7 +126,7 @@ export default function Mirada({ visible }) {
       cleanup(engine);
       if (run !== runRef.current) return;
       engineRef.current = null; phaseRef.current = 'off'; setPhase('off');
-      setStatus('No se pudo iniciar la cámara o el modelo. Comprueba el permiso y utiliza teclado, toque o barrido.');
+      setStatus('No se pudo iniciar la cámara o el modelo. Comprueba el permiso y utiliza teclado, toque o recorrido automático.');
     }
   }
   function record(event) {
@@ -121,18 +136,20 @@ export default function Mirada({ visible }) {
     if (samples + 1 < muestrasPorPunto) { setSamples(samples + 1); return; }
     if (pointIndex + 1 < puntosCalibracion.length) { setPointIndex(pointIndex + 1); setSamples(0); return; }
     phaseRef.current = 'active'; setPhase('active');
-    setStatus('Calibración terminada. Mira un botón del comunicador y confirma con Espacio o Intro en «Seleccionar lo mirado».');
+    setStatus('Calibración terminada. Mira un botón del comunicador y confirma con la tecla guion (-), o con Espacio o Intro en «Seleccionar lo mirado».');
   }
   function select() {
     const target = objetivoMirada(pointRef.current, performance.now(), (x, y) => document.elementFromPoint(x, y));
     if (!target || target !== highlightedRef.current) { highlight(null); setStatus('No hay un botón detectado. Vuelve a mirar el objetivo.'); return; }
     const name = target.getAttribute('aria-label') || target.textContent.trim();
-    target.click(); pointRef.current = null; highlight(null); setStatus(`Seleccionado: ${name}.`);
+    if (target.matches('input, textarea, select')) target.focus();
+    else { target.click(); if (phaseRef.current === 'active') selectRef.current?.focus(); }
+    pointRef.current = null; stableRef.current = { target: null, seen: 0 }; highlight(null); setStatus(`Seleccionado: ${name}.`);
   }
 
-  return <details className="board-details" onToggle={event => { if (!event.currentTarget.open && phaseRef.current !== 'off') stop('Cámara detenida al cerrar la sección.'); }}><summary>Seguimiento de mirada experimental</summary>
-    <p>La cámara estima hacia dónde miras; puede equivocarse. La imagen se procesa localmente. La selección solo ocurre cuando confirmas con Espacio, Intro o un pulsador compatible.</p>
-    <div className="message-actions">{phase === 'off' ? <button type="button" className="button secondary" onClick={start}>Iniciar cámara</button> : <button type="button" className="button secondary" onClick={() => stop()}>Detener cámara</button>}
+  return <details className="board-details" onToggle={event => { if (!event.currentTarget.open && phaseRef.current !== 'off') stop('Cámara detenida al cerrar la sección.'); }}><summary>Seguimiento de mirada</summary>
+    <p>La cámara estima hacia dónde miras; su funcionamiento puede variar y necesita calibración. Puede equivocarse. La imagen se procesa localmente. Confirma con la tecla guion (-), o con Espacio, Intro o un pulsador compatible sobre «Seleccionar lo mirado». El guion no activa la selección mientras escribes. Mira directamente el control resaltado al confirmar; para escribir o elegir en listas puede hacer falta otro método de acceso.</p>
+    <div className="message-actions" data-mirada-controles>{phase === 'off' ? <button type="button" className="button secondary" onClick={start}>Iniciar cámara</button> : <button type="button" className="button secondary" onClick={() => stop()}>Detener cámara</button>}
       {phase === 'active' && <><button type="button" className="button secondary" onClick={() => calibrate(engineRef.current)}>Recalibrar</button><button ref={selectRef} type="button" className="button primary" onClick={select}>Seleccionar lo mirado</button></>}</div>
     {phase === 'active' && <p>Objetivo estimado: {targetName || 'ninguno'}</p>}
     <p role="status" aria-live="polite">{status}</p>
